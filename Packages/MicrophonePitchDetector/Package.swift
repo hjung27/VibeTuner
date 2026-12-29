@@ -8,12 +8,6 @@ let package = Package(
     products: [
         .library(name: "MicrophonePitchDetector", targets: ["MicrophonePitchDetector"])
     ],
-    dependencies: [
-        .package(
-            url: "https://github.com/pointfreeco/swift-snapshot-testing",
-            from: "1.14.2"
-        )
-    ],
     targets: [
         .executableTarget(
             name: "pitchbench",
@@ -23,19 +17,11 @@ let package = Package(
             name: "PitchRecording",
             dependencies: ["MicrophonePitchDetector"]
         ),
-        .target(
-            name: "MicrophonePitchDetector",
-            dependencies: ["ZenPTrack"]
-        ),
-        .target(
-            name: "ZenPTrack",
-            swiftSettings: [.unsafeFlags(["-Ounchecked"], .when(configuration: .release))]
-        ),
+        .target(name: "MicrophonePitchDetector"),
         .testTarget(
             name: "MicrophonePitchDetectorTests",
             dependencies: [
-                "PitchRecording",
-                .product(name: "SnapshotTesting", package: "swift-snapshot-testing")
+                "PitchRecording"
             ],
             exclude: [
                 "Resources",

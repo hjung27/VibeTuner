@@ -1,84 +1,53 @@
 import SwiftUI
-import CoreMotion
-import CoreHaptics
-import Combine
 
 struct TunerView: View {
-    let tunerData: TunerData
-    @State var modifierPreference: ModifierPreference
-    @State var selectedTransposition: Int
+    let tunerData: TunerData?
+    let modifierPreference: ModifierPreference
+    let selectedTransposition: Int
 
-    private var match: ScaleNote.Match {
-        tunerData.closestNote.inTransposition(ScaleNote.allCases[selectedTransposition])
+    private var match: ScaleNote.Match? {
+        let transposition = ScaleNote(rawValue: selectedTransposition) ?? .C
+        return tunerData?.closestNote.inTransposition(transposition)
     }
 
-    @AppStorage("HidesTranspositionMenu")
-    private var hidesTranspositionMenu = true
-
-    
     var body: some View {
-#if os(watchOS)
-        ZStack(alignment: Alignment(horizontal: .noteCenter, vertical: .noteTickCenter)) {
-            NoteTicks(tunerData: tunerData, showFrequencyText: false)
-
-            MatchedNoteView(
-                match: match,
-                modifierPreference: modifierPreference
-            )
-            .focusable()
-            .digitalCrownRotation(
-                Binding(
-                    get: { Float(selectedTransposition) },
-                    set: { selectedTransposition = Int($0) }
-                ),
-                from: 0,
-                through: Float(ScaleNote.allCases.count - 1),
-                by: 1
-            )
-        }
-#else
-        VStack(alignment: .noteCenter) {
-            if !hidesTranspositionMenu {
-                HStack {
-                    TranspositionMenu(selectedTransposition: $selectedTransposition)
-                        .padding()
-
-                    Spacer()
-                }
+        VStack(spacing: 6) {
+            if let match, let tunerData {
+                MatchedNoteView(match: match, modifierPreference: modifierPreference)
+                    .accessibilityLabel("Note")
+                    .accessibilityValue("\(match.names(for: modifierPreference)) \(match.octave)")
+                Text(tunerData.pitch.localizedString())
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            } else {
+                Text("–")
+                    .font(.system(size: 110, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
 
-            Spacer()
-
-            MatchedNoteView(
-                match: match,
-                modifierPreference: modifierPreference
-            )
-//            .task{
-//                hapticManager.restartEngineIfNeeded()
-//                // TODO: Handle error
-//                hapticManager.playHapticFeedback(tuningAccuracy: Float(tunerData.pitch.floatValue))
-//                //hapticManager.playPattern()
-//                hapticManager.engineNeedsStart=true
-//                }
-            MatchedNoteFrequency(frequency: tunerData.closestNote.frequency)
-
-            NoteTicks(tunerData: tunerData, showFrequencyText: true)
-
-            Spacer()
+            NoteTicks(tunerData: tunerData, showFrequencyText: false)
+                .padding(.horizontal, 6)
+                .accessibilityHidden(true)
+            Text(tuningStatus)
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(.primary)
+                .monospacedDigit()
         }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+    }
 
-
-#endif
-        
+    private var tuningStatus: LocalizedStringKey {
+        guard let distance = match?.distance else { return "No pitch detected" }
+        guard distance.isPerceptible else { return "In tune" }
+        let cents = Int(abs(distance.cents).rounded())
+        return distance.isFlat ? "\(cents) cents flat" : "\(cents) cents sharp"
     }
 }
 
-struct TunerView_Previews: PreviewProvider {
-    static var previews: some View {
-        TunerView(
-            tunerData: TunerData(),
-            modifierPreference: .preferSharps,
-            selectedTransposition: 0
-        )
+private extension ScaleNote.Match {
+    func names(for preference: ModifierPreference) -> String {
+        (preference == .preferFlats ? note.names.last : note.names.first) ?? ""
     }
 }

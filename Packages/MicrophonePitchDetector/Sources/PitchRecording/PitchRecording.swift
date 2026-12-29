@@ -39,7 +39,8 @@ public struct PitchRecording: Codable, Equatable {
         for iteration in 0... {
             do {
                 try file.read(into: buffer)
-                let pitch = tracker.getPitch(from: buffer, amplitudeThreshold: 0.05)
+                guard buffer.frameLength > 0 else { break }
+                let pitch = tracker.getPitch(from: buffer)
                 let entry = PitchRecording.Entry(iteration: iteration, pitch: pitch)
                 pitchRecording.entries.append(entry)
             } catch {

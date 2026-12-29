@@ -1,165 +1,102 @@
-import Foundation
-import CoreHaptics
+#if os(iOS)
 import AVFoundation
-import MicrophonePitchDetector
+import UIKit
 
-enum PitchError {
-    case tooLow
-    case tooHigh
-}
+@MainActor
+final class HapticManager: ObservableObject {
+    private enum Feedback: Equatable {
+        case flat, inTune, sharp
+    }
 
-class HapticManager {
-    var engine: CHHapticEngine?
-    var engineNeedsStart = true
-    var feedbackTimer: Timer?
-    private var lastFeedbackTime: Date?  // Track the last time feedback was given
-    var pitchDetector: MicrophonePitchDetector? // Reference to the pitch detector
-    private let minFeedbackInterval: TimeInterval = 2  // Minimum interval between feedbacks in seconds
-    
-    
-    init() {
-        createAndStartHapticEngine()
-    }
-    
-    private func createAndStartHapticEngine() {
-        guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return }
-        
-        do {
-            engine = try CHHapticEngine(audioSession: .sharedInstance())
-        } catch {
-            fatalError("Failed to create haptic engine: \(error)")
-        }
-        
-        engine?.stoppedHandler = { [weak self] reason in
-            //print("Haptic engine stopped for reason: \(reason.rawValue)")
-            self?.engineNeedsStart = true
-        }
-        
-        engine?.resetHandler = { [weak self] in
-            print("Haptic engine reset")
-            self?.engineNeedsStart = true
-        }
-        
-        startEngine()
-    }
-    
+    private let flat = UIImpactFeedbackGenerator(style: .rigid)
+    private let sharp = UIImpactFeedbackGenerator(style: .soft)
+    private let success = UINotificationFeedbackGenerator()
+    private lazy var chime = Self.makeChime()
+    private var target: Frequency?
+    private var candidate: Feedback?
+    private var candidateSince = ContinuousClock.now
+    private var lastFeedback: ContinuousClock.Instant?
+    private var confirmedInTune = false
 
-    private func startEngine() {
-        guard engineNeedsStart, let engine = engine else { return }
-        
-        do {
-            try engine.start()
-            engineNeedsStart = false
-        } catch {
-            print("Failed to start the haptic engine: \(error)")
-        }
-    }
-    
-    func restartEngineIfNeeded() {
-        if engineNeedsStart {
-            startEngine()
-        }
-    }
-    
-    func playHapticFeedback(tuningAccuracy: Float, currentFrequency: Float, targetFrequency: Float) {
-        let errorType: PitchError = currentFrequency < targetFrequency ? .tooLow : .tooHigh
-        
-// Throttle feedback to ensure it is not too frequent
-        let now = Date()
-        if let lastTime = lastFeedbackTime, now.timeIntervalSince(lastTime) < minFeedbackInterval {
+    func update(_ match: ScaleNote.Match?, vibrates: Bool, playsChime: Bool) {
+        guard vibrates || playsChime, let match, abs(match.distance.cents) <= 250 else {
+            reset()
             return
         }
-        lastFeedbackTime = now
-        
-        // Check if the tuning accuracy is below 1
-        if tuningAccuracy < 0.25 {
-            print (tuningAccuracy)
-            triggerHapticFeedbackSuccess(tuningAccuracy:tuningAccuracy)
-        } else {
-            print (tuningAccuracy)
-            triggerHapticFeedback(tuningAccuracy: tuningAccuracy, errorType: errorType)
-        }
-    }
-    
-    @objc private func triggerHapticFeedbackSuccess(tuningAccuracy: Float){
-        let systemSoundID: SystemSoundID = 1407
-        AudioServicesPlaySystemSound(systemSoundID)
-        // Pause pitch detection
-        pitchDetector?.pauseDetection()
-        
-        // Can adjust this number. Wait for 3 seconds before resuming pitch detection
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-            self.pitchDetector?.resumeDetection()
-        }
-    }
-    
-    func triggerHapticFeedback(tuningAccuracy: Float, errorType: PitchError) {
-        let intensity: Float = 1.0  // High intensity for clear feedback
-        let sharpness: Float = errorType == .tooHigh ? 0.1 : 1.0  // Less sharp for too high, sharper for too low
-        let duration: Double = errorType == .tooHigh ? 1.0 : 0.1  // Longer duration for harsh feedback when too high
 
-        let interval = max(0.001, min(2.0, 0.2052 * Double(tuningAccuracy) - 0.0524))  // Linear function with bounds
-        var events = [CHHapticEvent]()
-        var currentTime = 0.0
-        
-        while currentTime < 2 {  // Generate events for 2 seconds duration
-            let hapticEvent = CHHapticEvent(eventType: .hapticContinuous, parameters: [
-                CHHapticEventParameter(parameterID: .hapticIntensity, value: intensity),
-                CHHapticEventParameter(parameterID: .hapticSharpness, value: sharpness)
-            ], relativeTime: currentTime, duration: duration)
-            
-            events.append(hapticEvent)
-            currentTime += interval
+        if target != match.frequency {
+            reset()
+            target = match.frequency
         }
-        
-        do {
-            let pattern = try CHHapticPattern(events: events, parameters: [])
-            let player = try engine?.makePlayer(with: pattern)
-            try player?.start(atTime: 0)
-        } catch {
-            print("Failed to play custom haptic feedback: \(error)")
+
+        let now = ContinuousClock.now
+        let distance = match.distance
+        let feedback: Feedback
+        if !distance.isPerceptible || (confirmedInTune && abs(distance.cents) <= 9) {
+            feedback = .inTune
+        } else {
+            confirmedInTune = false
+            feedback = distance.isFlat ? .flat : .sharp
         }
-    // Schedule the pause of the pitch detector 0.25 seconds after triggering haptic feedback
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            self.pitchDetector?.pauseDetection()
+
+        if candidate != feedback {
+            candidate = feedback
+            candidateSince = now
+            return
         }
-        
-        // Schedule the resume of the pitch detector 3 seconds after triggering haptic feedback
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-            self.pitchDetector?.resumeDetection()
+        guard now - candidateSince >= .milliseconds(150) else { return }
+
+        if feedback == .inTune {
+            guard !confirmedInTune else { return }
+            if vibrates { success.notificationOccurred(.success) }
+            if playsChime {
+                chime?.currentTime = 0
+                chime?.play()
+            }
+            confirmedInTune = true
+        } else {
+            guard vibrates else { return }
+            let interval = 0.32 + Double(min(abs(distance.cents), 150)) * 0.006
+            if let lastFeedback, now - lastFeedback < .seconds(interval) { return }
+            (feedback == .flat ? flat : sharp).impactOccurred()
         }
+        lastFeedback = now
     }
-    
-    @objc func playClickFeedback() {
-        //guard canPlayClickFeedback else { return }
-        
-        let hapticEvent = CHHapticEvent(eventType: .hapticTransient, parameters: [
-            CHHapticEventParameter(parameterID: .hapticIntensity, value: 1.0),
-            CHHapticEventParameter(parameterID: .hapticSharpness, value: 1.0)
-        ], relativeTime: 0)
-        
-        do {
-            let pattern = try CHHapticPattern(events: [hapticEvent], parameters: [])
-            let player = try engine?.makePlayer(with: pattern)
-            try player?.start(atTime: 0)
-        } catch {
-            print("Failed to play click haptic feedback")
+
+    func reset() {
+        target = nil
+        candidate = nil
+        confirmedInTune = false
+    }
+
+    /// A short, fading notification tone. The envelope keeps the edges click-free.
+    private static func makeChime() -> AVAudioPlayer? {
+        let sampleRate: UInt32 = 24_000
+        let frameCount: UInt32 = 2_400
+        var wav = Data()
+        func append<T: FixedWidthInteger>(_ value: T) {
+            var value = value.littleEndian
+            withUnsafeBytes(of: &value) { wav.append(contentsOf: $0) }
         }
+        wav.append(contentsOf: "RIFF".utf8)
+        append(36 + frameCount * 2)
+        wav.append(contentsOf: "WAVEfmt ".utf8)
+        append(UInt32(16))
+        append(UInt16(1)) // PCM
+        append(UInt16(1)) // Mono
+        append(sampleRate)
+        append(sampleRate * 2)
+        append(UInt16(2))
+        append(UInt16(16))
+        wav.append(contentsOf: "data".utf8)
+        append(frameCount * 2)
+        for frame in 0..<frameCount {
+            let progress = Double(frame) / Double(frameCount)
+            let envelope = min(1, progress * 25) * pow(1 - progress, 2)
+            let phase = 2 * Double.pi * 880 * Double(frame) / Double(sampleRate)
+            append(Int16(4_500 * envelope * sin(phase)))
+        }
+        return try? AVAudioPlayer(data: wav)
     }
 }
-@available(iOS 13.0, *)
-extension HapticManager {
-    private func basicPattern() throws -> CHHapticPattern {
-        
-        let pattern = CHHapticEvent(
-            eventType: .hapticContinuous,
-            parameters: [
-                CHHapticEventParameter(parameterID: .hapticIntensity, value: 1.0),
-                CHHapticEventParameter(parameterID: .hapticSharpness, value: 1.0)
-            ],
-            relativeTime: 0)
-        
-        return try CHHapticPattern(events: [pattern], parameters: [])
-    }
-}
-    
+#endif

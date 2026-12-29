@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZenTuner
+@testable import VibeTuner
 
 class ClosestNoteTests: XCTestCase {
     func testClosestNote() {

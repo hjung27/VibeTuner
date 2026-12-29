@@ -19,7 +19,7 @@ struct TranspositionMenu: View {
                 }
             },
             label: {
-                Text(transpositions[selectedTransposition].transpositionName)
+                Text((ScaleNote(rawValue: selectedTransposition) ?? .C).transpositionName)
                     // Increase tap area, some of the transpositions are just a single
                     // letter so the tap area can otherwise be quite small.
                     .frame(minWidth: 100, alignment: .leading)

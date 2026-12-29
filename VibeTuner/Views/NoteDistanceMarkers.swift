@@ -31,9 +31,9 @@ enum NoteTickSize {
 
     var height: CGFloat {
         switch self {
-        case .small:  60
-        case .medium: 100
-        case .large:  180
+        case .small:  24
+        case .medium: 42
+        case .large:  76
         }
     }
 }

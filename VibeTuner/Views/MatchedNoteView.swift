@@ -2,7 +2,7 @@ import SwiftUI
 
 struct MatchedNoteView: View {
     let match: ScaleNote.Match
-    @State var modifierPreference: ModifierPreference
+    let modifierPreference: ModifierPreference
 
     var body: some View {
         ZStack(alignment: .noteModifier) {
@@ -31,9 +31,7 @@ struct MatchedNoteView: View {
             }
         }
         .animation(.easeInOut, value: match.distance.isPerceptible)
-        .onTapGesture {
-            modifierPreference = modifierPreference.toggled
-        }
+        .accessibilityElement(children: .ignore)
     }
 
     private var preferredName: String {
