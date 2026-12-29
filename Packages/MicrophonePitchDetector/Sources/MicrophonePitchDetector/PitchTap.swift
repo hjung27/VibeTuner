@@ -1,52 +1,25 @@
-// Copyright AudioKit. All Rights Reserved. Revision History at http://github.com/AudioKit/AudioKit/
-
 import AVFoundation
 
 /// Tap to do pitch tracking on any node.
 final class PitchTap {
-    // MARK: - Properties
+    private let input: AVAudioInputNode
+    private let tracker: PitchTracker
+    private let handler: (Double?) -> Void
 
-    private var bufferSize: UInt32 { PitchTracker.defaultBufferSize }
-    private let input: AVAudioMixerNode
-    private var tracker: PitchTracker?
-    private let handler: (Double) -> Void
-    private let didReceiveAudio: () -> Void
-
-    // MARK: - Starting
-
-    /// Enable the tap on input
-    func start() {
-        input.installTap(onBus: 0, bufferSize: bufferSize, format: nil) { [weak self] buffer, _ in
-            self?.analyzePitch(buffer: buffer)
-        }
-    }
-
-    // MARK: - Lifecycle
-
-    /// Initialize the pitch tap
-    ///
-    /// - Parameters:
-    ///   - input: Node to analyze
-    ///   - handler: Callback to call when a pitch is detected
-    ///   - didReceiveAudio: Callback to call when any audio is detected
-    init(_ input: AVAudioMixerNode, handler: @escaping (Double) -> Void, didReceiveAudio: @escaping () -> Void) {
+    init(_ input: AVAudioInputNode, sampleRate: Double, handler: @escaping (Double?) -> Void) {
         self.input = input
+        tracker = PitchTracker(sampleRate: sampleRate)
         self.handler = handler
-        self.didReceiveAudio = didReceiveAudio
     }
 
-    // MARK: - Private
-
-    private func analyzePitch(buffer: AVAudioPCMBuffer) {
-        buffer.frameLength = bufferSize
-        didReceiveAudio()
-
-        if tracker == nil {
-            tracker = PitchTracker(sampleRate:buffer.format.sampleRate)
+    func start() {
+        input.installTap(onBus: 0, bufferSize: 2_048, format: nil) { [weak self] buffer, _ in
+            guard let self else { return }
+            handler(tracker.getPitch(from: buffer))
         }
+    }
 
-        if let pitch = tracker?.getPitch(from: buffer) {
-            self.handler(pitch)
-        }
+    func stop() {
+        input.removeTap(onBus: 0)
     }
 }

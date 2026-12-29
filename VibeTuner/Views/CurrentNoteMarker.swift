@@ -22,9 +22,9 @@ struct CurrentNoteMarker: View {
             }
             .frame(width: geometry.size.width)
             .offset(
-                x: (geometry.size.width / 2) * CGFloat(distance.cents / 50)
+                x: (geometry.size.width / 2 - 2) * CGFloat(min(1, max(-1, distance.cents / 50)))
             )
-            .animation(.easeInOut, value: distance.cents)
+            .animation(.easeOut(duration: 0.12), value: distance.cents)
         }
     }
 }
